@@ -126,3 +126,31 @@ def test_qwen3_prefix_length_uses_each_samples_template_kwargs(monkeypatch):
         assert bytes(out.tokens).decode() == f"UQ<|im_end|>\n{prefix}answer<|im_end|>\n"
         assert out.response_length == len("answer<|im_end|>\n")
         assert out.loss_mask == [1] * len("answer<|im_end|>") + [0]
+
+
+def test_qwen_template_keeps_full_conversation_ids_and_masks_only_prefix(monkeypatch):
+    messages = [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"}]
+    tokens = [9, 1, 2, 3, 2, 4, 5, 6]
+
+    class Tokenizer:
+        def apply_chat_template(self, conversation, **kwargs):
+            assert conversation == messages
+            assert kwargs["enable_thinking"] is False
+            return {"input_ids": tokens.copy(), "assistant_masks": [0, 1, 1, 1, 1, 1, 1, 0]}
+
+        def encode(self, text, *, add_special_tokens):
+            assert text == "<think>\n\n</think>\n\n"
+            return [1, 2, 3, 2]
+
+    monkeypatch.setattr(sft_rollout, "TOKENIZER", Tokenizer())
+    monkeypatch.setattr(sft_rollout, "PROCESSOR", object())
+    args = Namespace(
+        rollout_global_dataset=True,
+        rollout_batch_size=1,
+        loss_mask_type="qwen3_chat_template",
+        apply_chat_template_kwargs={"enable_thinking": True},
+    )
+    sample = Sample(prompt=messages, metadata={"chat_template_kwargs": {"enable_thinking": False}})
+    ((out,),) = sft_rollout.generate_rollout(args, 0, _FakeDataBuffer([sample]))
+    assert out.tokens == tokens
+    assert out.loss_mask == [1, 1, 0]

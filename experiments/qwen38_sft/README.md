@@ -31,7 +31,7 @@ rsync -rltR experiments/qwen38_sft remote101:/mnt/shared/yaokl/miles/
 
 这一配方按行建立字节偏移索引。每个 epoch 打乱行号，按 batch 读取完整对话，使用 Miles 的样本编号和 checkpoint 游标。索引只为每行保存一个偏移量，训练进程按需读取 69 GB JSONL 中的样本。
 
-配方使用 Miles 的 `qwen3` 监督规则。样本的 `metadata.chat_template_kwargs` 覆盖同名启动参数，tokenizer 用合并后的参数渲染消息并计算生成前缀长度。`enable_thinking=false` 时，空的 `<think>` 块属于生成前缀，其 token 权重为零。参与训练的 assistant 轮次以 `<|im_end|>` 作为最后一个监督 token，其后的模板换行权重为零。
+配方使用 `qwen3_chat_template`，一次渲染完整对话，按模板标记的 assistant 区间计算监督权重。样本的 `metadata.chat_template_kwargs` 覆盖同名启动参数，tokenizer 用合并后的参数渲染消息。`enable_thinking=false` 时，空的 `<think>` 块属于生成前缀，其 token 权重为零。参与训练的 assistant 轮次以 `<|im_end|>` 作为最后一个监督 token，其后的模板换行权重为零。
 
 在 Mac 上运行下列命令可用服务器上的训练镜像复测这条路径。
 

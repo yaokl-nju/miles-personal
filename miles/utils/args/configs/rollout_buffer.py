@@ -29,8 +29,8 @@ class RolloutBufferRolloutOnlyConfig(BaseConfig):
     loss_mask_type: A[
         str,
         Arg(
-            choices=["qwen", "qwen3", "distill_qwen", "chat_template"],
-            help="chat_template uses one generation block per assistant turn and reads metadata.chat_template_kwargs.",
+            choices=["qwen", "qwen3", "distill_qwen", "chat_template", "qwen3_chat_template"],
+            help="Template modes use one generation block per assistant turn. qwen3_chat_template also masks the Qwen thinking prefix.",
         ),
     ] = "qwen"
     rollout_sample_filter_path: A[

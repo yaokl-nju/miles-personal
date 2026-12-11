@@ -15,19 +15,38 @@ MASK_GENERATOR = None
 SAMPLE_PRINTED = False
 
 
-def _template_loss_mask(tokenizer, messages, tools, template_kwargs):
+def _template_loss_mask(tokenizer, messages, tools, template_kwargs, *, mask_qwen_prefix=False):
     encoded = tokenizer.apply_chat_template(
         messages, tools=tools, tokenize=True, return_dict=True, return_assistant_tokens_mask=True, **template_kwargs
     )
+    token_ids = encoded["input_ids"]
     mask = encoded["assistant_masks"]
+    prefixes = []
+    if mask_qwen_prefix:
+        # Qwen emits the generation prompt inside its assistant generation block.
+        # With empty reasoning, the two adjacent newlines can share a token.
+        texts = (
+            ["<think>\n", "<think>\n\n"]
+            if template_kwargs.get("enable_thinking", True)
+            else ["<think>\n\n</think>\n\n"]
+        )
+        prefixes = [tokenizer.encode(text, add_special_tokens=False) for text in texts]
+
     # This mode expects one generation block per assistant turn. Match before zeroing any spans.
     spans = (group for bit, group in groupby(range(len(mask)), key=mask.__getitem__) if bit)
     assistant_turns = (msg for msg in messages if msg["role"] == "assistant")
     for msg, indices in zip(assistant_turns, spans, strict=True):
+        start = next(indices)
+        end = start + 1 + sum(1 for _ in indices)
         if msg.get("step_loss_mask", 1) != 1:
-            for idx in indices:
-                mask[idx] = 0
-    return encoded["input_ids"], mask
+            mask[start:end] = [0] * (end - start)
+        else:
+            for prefix in prefixes:
+                stop = start + len(prefix)
+                if stop <= end and token_ids[start:stop] == prefix:
+                    mask[start:stop] = [0] * len(prefix)
+                    break
+    return token_ids, mask
 
 
 def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
@@ -62,8 +81,10 @@ def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
         tools = sample.metadata.get("tools", None)
 
         kwargs = {**(args.apply_chat_template_kwargs or {}), **sample.metadata.get("chat_template_kwargs", {})}
-        if args.loss_mask_type == "chat_template":
-            token_ids, loss_mask = _template_loss_mask(TOKENIZER, messages, tools, kwargs)
+        if args.loss_mask_type in ("chat_template", "qwen3_chat_template"):
+            token_ids, loss_mask = _template_loss_mask(
+                TOKENIZER, messages, tools, kwargs, mask_qwen_prefix=args.loss_mask_type == "qwen3_chat_template"
+            )
         else:
             # Prefix lengths depend on the template options, including enable_thinking.
             if MASK_GENERATOR is None or MASK_GENERATOR.chat_template_kwargs != kwargs:
