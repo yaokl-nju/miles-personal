@@ -89,6 +89,9 @@ class MultiTurnLossMaskGenerator:
         all_loss_masks = []
         all_token_ids = []
 
+        newline_ids = self.tokenizer("\n", add_special_tokens=False)["input_ids"]
+        end_with_newline = self.tokenizer("<|im_end|>", add_special_tokens=False)["input_ids"] + newline_ids
+
         prefix_message = {"role": "user", "content": "FOR CALCULATING LOSS MASK ONLY"}
         prefix_token_ids = self._apply_chat_template([prefix_message], tokenize=True, return_dict=False)
 
@@ -109,6 +112,8 @@ class MultiTurnLossMaskGenerator:
 
             if message["role"] == "assistant":
                 loss_mask = [0] * self.gen_token_length + [1] * (len(message_ids) - self.gen_token_length)
+                if newline_ids and message_ids[-len(end_with_newline) :] == end_with_newline:
+                    loss_mask[-len(newline_ids) :] = [0] * len(newline_ids)
             else:
                 loss_mask = [0] * len(message_ids)
 

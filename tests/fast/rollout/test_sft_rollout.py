@@ -95,7 +95,9 @@ def test_qwen3_prefix_length_uses_each_samples_template_kwargs(monkeypatch):
         ):
             assert preserve_thinking
             prefix = "A<think>" if enable_thinking else "A<think></think>"
-            text = "".join(("U" if msg["role"] == "user" else prefix) + msg["content"] + "|" for msg in messages)
+            text = "".join(
+                ("U" if msg["role"] == "user" else prefix) + msg["content"] + "<|im_end|>\n" for msg in messages
+            )
             if add_generation_prompt:
                 text += prefix
             return list(text.encode()) if tokenize else text
@@ -121,6 +123,6 @@ def test_qwen3_prefix_length_uses_each_samples_template_kwargs(monkeypatch):
     ]
     outputs = sft_rollout.generate_rollout(args, 0, _FakeDataBuffer(samples))
     for (out,), prefix in zip(outputs, ["A<think></think>", "A<think>", "A<think></think>"], strict=True):
-        assert bytes(out.tokens).decode() == f"UQ|{prefix}answer|"
-        assert out.response_length == len("answer|")
-        assert out.loss_mask == [1] * len("answer|")
+        assert bytes(out.tokens).decode() == f"UQ<|im_end|>\n{prefix}answer<|im_end|>\n"
+        assert out.response_length == len("answer<|im_end|>\n")
+        assert out.loss_mask == [1] * len("answer<|im_end|>") + [0]
