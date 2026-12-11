@@ -43,7 +43,7 @@ def test_response_mask_matches_response_length(monkeypatch, loss_mask, response_
     monkeypatch.setattr(sft_rollout, "PROCESSOR", object())
     monkeypatch.setattr(sft_rollout, "MASK_GENERATOR", _FakeMaskGenerator(loss_mask))
     monkeypatch.setattr(sft_rollout, "SAMPLE_PRINTED", True)
-    args = Namespace(rollout_global_dataset=True, rollout_batch_size=1)
+    args = Namespace(rollout_global_dataset=True, rollout_batch_size=1, loss_mask_type="qwen")
     sample = Sample(prompt=[{"role": "user", "content": "Q"}], metadata={})
 
     (group,) = sft_rollout.generate_rollout(args, 0, _FakeDataBuffer([sample]))
@@ -51,4 +51,32 @@ def test_response_mask_matches_response_length(monkeypatch, loss_mask, response_
     (out,) = group
     assert out.response_length == response_length
     assert out.loss_mask == response_mask
+    out.validate()
+
+
+def test_template_kwargs_and_per_turn_mask(monkeypatch):
+    class Tokenizer:
+        def apply_chat_template(self, messages, *, reasoning_effort, enable_thinking, tools, **kwargs):
+            assert reasoning_effort == "low"
+            assert enable_thinking is False
+            assert tools == [{"type": "function"}]
+            assert kwargs == {"return_assistant_tokens_mask": True, "return_dict": True, "tokenize": True}
+            return {"input_ids": list(range(8)), "assistant_masks": [0, 1, 1, 0, 1, 1, 1, 0]}
+
+    monkeypatch.setattr(sft_rollout, "TOKENIZER", Tokenizer())
+    monkeypatch.setattr(sft_rollout, "PROCESSOR", object())
+    args = Namespace(
+        rollout_global_dataset=True,
+        rollout_batch_size=1,
+        loss_mask_type="chat_template",
+        apply_chat_template_kwargs={"reasoning_effort": "xhigh", "enable_thinking": False},
+    )
+    sample = Sample(
+        prompt=[{"role": "assistant", "step_loss_mask": 0}, {"role": "assistant"}],
+        metadata={"tools": [{"type": "function"}], "chat_template_kwargs": {"reasoning_effort": "low"}},
+    )
+    (group,) = sft_rollout.generate_rollout(args, 0, _FakeDataBuffer([sample]))
+    (out,) = group
+    assert out.response_length == 4
+    assert out.loss_mask == [1, 1, 1, 0]
     out.validate()

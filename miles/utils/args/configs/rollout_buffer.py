@@ -29,8 +29,8 @@ class RolloutBufferRolloutOnlyConfig(BaseConfig):
     loss_mask_type: A[
         str,
         Arg(
-            choices=["qwen", "qwen3", "distill_qwen"],
-            help="Loss mask type",
+            choices=["qwen", "qwen3", "distill_qwen", "chat_template"],
+            help="chat_template uses one generation block per assistant turn and reads metadata.chat_template_kwargs.",
         ),
     ] = "qwen"
     rollout_sample_filter_path: A[

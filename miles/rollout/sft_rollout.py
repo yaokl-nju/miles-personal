@@ -1,6 +1,7 @@
 import logging
+from itertools import groupby
 
-from miles.utils.mask_utils import MultiTurnLossMaskGenerator
+from miles.utils.mask_utils import MultiTurnLossMaskGenerator, get_response_lengths
 from miles.utils.processing_utils import load_processor, load_tokenizer
 
 __all__ = ["generate_rollout"]
@@ -12,6 +13,21 @@ TOKENIZER = None
 PROCESSOR = None
 MASK_GENERATOR = None
 SAMPLE_PRINTED = False
+
+
+def _template_loss_mask(tokenizer, messages, tools, template_kwargs):
+    encoded = tokenizer.apply_chat_template(
+        messages, tools=tools, tokenize=True, return_dict=True, return_assistant_tokens_mask=True, **template_kwargs
+    )
+    mask = encoded["assistant_masks"]
+    # This mode expects one generation block per assistant turn. Match before zeroing any spans.
+    spans = (group for bit, group in groupby(range(len(mask)), key=mask.__getitem__) if bit)
+    assistant_turns = (msg for msg in messages if msg["role"] == "assistant")
+    for msg, indices in zip(assistant_turns, spans, strict=True):
+        if msg.get("step_loss_mask", 1) != 1:
+            for idx in indices:
+                mask[idx] = 0
+    return encoded["input_ids"], mask
 
 
 def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
@@ -38,7 +54,7 @@ def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
     if PROCESSOR is None:
         PROCESSOR = load_processor(args.hf_checkpoint, trust_remote_code=True)
 
-    if MASK_GENERATOR is None:
+    if args.loss_mask_type != "chat_template" and MASK_GENERATOR is None:
         MASK_GENERATOR = MultiTurnLossMaskGenerator(TOKENIZER, tokenizer_type=args.loss_mask_type)
 
     samples = data_buffer.get_samples(args.rollout_batch_size)
@@ -48,9 +64,13 @@ def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
         messages = sample.prompt
         tools = sample.metadata.get("tools", None)
 
-        token_ids, loss_mask = MASK_GENERATOR.get_loss_mask(messages, tools=tools)
+        if args.loss_mask_type == "chat_template":
+            kwargs = {**(args.apply_chat_template_kwargs or {}), **sample.metadata.get("chat_template_kwargs", {})}
+            token_ids, loss_mask = _template_loss_mask(TOKENIZER, messages, tools, kwargs)
+        else:
+            token_ids, loss_mask = MASK_GENERATOR.get_loss_mask(messages, tools=tools)
 
-        response_length = MASK_GENERATOR.get_response_lengths([loss_mask])[0]
+        response_length = get_response_lengths([loss_mask])[0]
         if response_length == 0:
             # Nothing in this sample is trained (e.g. every turn has step_loss_mask=0). Keep its last
             # token as a zero-weight response so the sample stays well-formed; `loss_mask[-0:]` would
