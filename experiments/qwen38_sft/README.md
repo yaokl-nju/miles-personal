@@ -31,9 +31,9 @@ rsync -rltR experiments/qwen38_sft remote101:/mnt/shared/yaokl/miles/
 
 这一配方按行建立字节偏移索引。每个 epoch 打乱行号，按 batch 读取完整对话，使用 Miles 的样本编号和 checkpoint 游标。索引只为每行保存一个偏移量，训练进程按需读取 69 GB JSONL 中的样本。
 
-`--loss-mask-type chat_template` 把整段对话和 `metadata.tools` 交给模型目录中的 tokenizer。样本的 `metadata.chat_template_kwargs` 覆盖同名的启动默认值。模板的每个 assistant generation 区间对应一条助手消息，`step_loss_mask=0` 会把该区间清零。旧的 loss mask 模式继续使用各自的实现。
+配方使用 Miles 原有的 `qwen3` 监督规则。样本的 `metadata.chat_template_kwargs` 覆盖同名启动参数，tokenizer 用合并后的参数渲染消息并计算生成前缀长度。`enable_thinking=false` 时，空的 `<think>` 块属于生成前缀，其 token 权重为零。
 
-在 Mac 上运行下列命令可用服务器上的训练镜像复测这条路径。本次 3 个测试通过，模型目录中的实际 tokenizer 也已用合成对话验证过不同推理参数与逐轮监督掩码。
+在 Mac 上运行下列命令可用服务器上的训练镜像复测这条路径。
 
 ```bash
 ssh remote101 'cd /mnt/shared/yaokl/miles && python3 experiments/qwen38_sft/container.py python3 -m pytest -q tests/fast/rollout/test_sft_rollout.py'

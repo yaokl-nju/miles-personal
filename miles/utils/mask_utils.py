@@ -11,10 +11,18 @@ def get_response_lengths(loss_masks: list[list[int]]) -> list[int]:
 
 
 class MultiTurnLossMaskGenerator:
-    def __init__(self, tokenizer: AutoTokenizer, tokenizer_type: str = "qwen"):
+    def __init__(
+        self, tokenizer: AutoTokenizer, tokenizer_type: str = "qwen", chat_template_kwargs: dict | None = None
+    ):
         self.tokenizer = tokenizer
+        self.chat_template_kwargs = chat_template_kwargs or {}
         self.system_message_length, self.gen_token_length = self.get_system_message_length()
         self.tokenizer_type = tokenizer_type
+
+    def _apply_chat_template(self, messages, *, add_generation_prompt=False, **kwargs):
+        # The mask algorithm controls tokenization and when to append a generation prompt.
+        options = {**self.chat_template_kwargs, **kwargs, "add_generation_prompt": add_generation_prompt}
+        return self.tokenizer.apply_chat_template(messages, **options)
 
     def get_response_lengths(self, loss_masks: list[list[int]]) -> list[int]:
         return get_response_lengths(loss_masks)
@@ -34,14 +42,12 @@ class MultiTurnLossMaskGenerator:
             {"role": "user", "content": test_string},
         ]
         raw_token_ids = self.tokenizer(test_string, add_special_tokens=False)["input_ids"]
-        chat_template_token = self.tokenizer.apply_chat_template(
-            test_messages, add_special_tokens=False, tokenize=False
-        )
+        chat_template_token = self._apply_chat_template(test_messages, add_special_tokens=False, tokenize=False)
         chat_template_token_ids = self.tokenizer(chat_template_token, add_special_tokens=False)["input_ids"]
         idx_1, idx_2 = self.find_all_sublist_indices(chat_template_token_ids, raw_token_ids)
         end_interval = len(chat_template_token_ids) - len(raw_token_ids) - idx_2
         gen_token_length = len(
-            self.tokenizer.apply_chat_template(
+            self._apply_chat_template(
                 test_messages, add_special_tokens=False, tokenize=True, return_dict=False, add_generation_prompt=True
             )
         ) - len(chat_template_token_ids)
@@ -57,11 +63,9 @@ class MultiTurnLossMaskGenerator:
 
         for i, message in enumerate(messages):
             if i == 0:
-                message_ids = self.tokenizer.apply_chat_template(
-                    [message], tokenize=True, return_dict=False, tools=tools
-                )
+                message_ids = self._apply_chat_template([message], tokenize=True, return_dict=False, tools=tools)
             else:
-                message_ids = self.tokenizer.apply_chat_template([message], tokenize=True, return_dict=False)
+                message_ids = self._apply_chat_template([message], tokenize=True, return_dict=False)
 
             if message["role"] != "system" and i > 0:
                 message_ids = message_ids[self.system_message_length :]
@@ -86,16 +90,16 @@ class MultiTurnLossMaskGenerator:
         all_token_ids = []
 
         prefix_message = {"role": "user", "content": "FOR CALCULATING LOSS MASK ONLY"}
-        prefix_token_ids = self.tokenizer.apply_chat_template([prefix_message], tokenize=True, return_dict=False)
+        prefix_token_ids = self._apply_chat_template([prefix_message], tokenize=True, return_dict=False)
 
         for i, message in enumerate(messages):
             if i == 0:
-                tailed_message_ids = self.tokenizer.apply_chat_template(
+                tailed_message_ids = self._apply_chat_template(
                     [message, prefix_message], tokenize=True, return_dict=False, tools=tools
                 )
                 message_ids = tailed_message_ids[: -len(prefix_token_ids)]
             else:
-                prefixed_message_ids = self.tokenizer.apply_chat_template(
+                prefixed_message_ids = self._apply_chat_template(
                     [prefix_message, message], tokenize=True, return_dict=False
                 )
                 message_ids = prefixed_message_ids[len(prefix_token_ids) :]
@@ -143,9 +147,7 @@ class MultiTurnLossMaskGenerator:
             )
             messages = messages[: last + 1]
 
-        prompt = self.tokenizer.apply_chat_template(
-            messages[:-1], tokenize=False, add_generation_prompt=True, tools=tools
-        )
+        prompt = self._apply_chat_template(messages[:-1], tokenize=False, add_generation_prompt=True, tools=tools)
         response = messages[-1]["content"]
         # The DeepSeek generation prompt already opens the reasoning block; do not repeat the tag.
         if prompt.endswith("<think>\n") and response.startswith("<think>"):

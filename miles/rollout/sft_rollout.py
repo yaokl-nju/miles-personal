@@ -54,9 +54,6 @@ def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
     if PROCESSOR is None:
         PROCESSOR = load_processor(args.hf_checkpoint, trust_remote_code=True)
 
-    if args.loss_mask_type != "chat_template" and MASK_GENERATOR is None:
-        MASK_GENERATOR = MultiTurnLossMaskGenerator(TOKENIZER, tokenizer_type=args.loss_mask_type)
-
     samples = data_buffer.get_samples(args.rollout_batch_size)
 
     for i, sample in enumerate(samples):
@@ -64,10 +61,15 @@ def generate_rollout(args, rollout_id, data_buffer, evaluation=False):
         messages = sample.prompt
         tools = sample.metadata.get("tools", None)
 
+        kwargs = {**(args.apply_chat_template_kwargs or {}), **sample.metadata.get("chat_template_kwargs", {})}
         if args.loss_mask_type == "chat_template":
-            kwargs = {**(args.apply_chat_template_kwargs or {}), **sample.metadata.get("chat_template_kwargs", {})}
             token_ids, loss_mask = _template_loss_mask(TOKENIZER, messages, tools, kwargs)
         else:
+            # Prefix lengths depend on the template options, including enable_thinking.
+            if MASK_GENERATOR is None or MASK_GENERATOR.chat_template_kwargs != kwargs:
+                MASK_GENERATOR = MultiTurnLossMaskGenerator(
+                    TOKENIZER, tokenizer_type=args.loss_mask_type, chat_template_kwargs=kwargs
+                )
             token_ids, loss_mask = MASK_GENERATOR.get_loss_mask(messages, tools=tools)
 
         response_length = get_response_lengths([loss_mask])[0]

@@ -34,7 +34,7 @@ def main(attempt, experiment=RUN, mode="legacy"):
             f"--prompt-data {quote(str(data))} --input-key messages "
             "--data-source-path experiments.qwen38_sft.data_source.IndexedDataSource "
             "--rollout-function-path miles.rollout.sft_rollout.generate_rollout "
-            "--loss-mask-type chat_template --rollout-shuffle --num-epoch 1 "
+            "--loss-mask-type qwen3 --rollout-shuffle --num-epoch 1 "
             "--rollout-batch-size 4 --n-samples-per-prompt 1 --global-batch-size 4 "
             "--loss-type sft_loss --calculate-per-token-loss --disable-compute-advantages-and-returns "
             "--debug-train-only --num-gpus-per-node 4 --actor-num-nodes 1 --actor-num-gpus-per-node 4 "

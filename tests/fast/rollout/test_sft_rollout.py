@@ -12,6 +12,7 @@ from miles.utils.types import Sample
 
 class _FakeMaskGenerator:
     def __init__(self, loss_mask: list[int]):
+        self.chat_template_kwargs = {}
         self.loss_mask = loss_mask
 
     def get_loss_mask(self, messages, tools=None):
@@ -43,7 +44,9 @@ def test_response_mask_matches_response_length(monkeypatch, loss_mask, response_
     monkeypatch.setattr(sft_rollout, "PROCESSOR", object())
     monkeypatch.setattr(sft_rollout, "MASK_GENERATOR", _FakeMaskGenerator(loss_mask))
     monkeypatch.setattr(sft_rollout, "SAMPLE_PRINTED", True)
-    args = Namespace(rollout_global_dataset=True, rollout_batch_size=1, loss_mask_type="qwen")
+    args = Namespace(
+        rollout_global_dataset=True, rollout_batch_size=1, loss_mask_type="qwen", apply_chat_template_kwargs=None
+    )
     sample = Sample(prompt=[{"role": "user", "content": "Q"}], metadata={})
 
     (group,) = sft_rollout.generate_rollout(args, 0, _FakeDataBuffer([sample]))
@@ -80,3 +83,44 @@ def test_template_kwargs_and_per_turn_mask(monkeypatch):
     assert out.response_length == 4
     assert out.loss_mask == [1, 1, 1, 0]
     out.validate()
+
+
+def test_qwen3_prefix_length_uses_each_samples_template_kwargs(monkeypatch):
+    class Tokenizer:
+        def __call__(self, text, **kwargs):
+            return {"input_ids": list(text.encode())}
+
+        def apply_chat_template(
+            self, messages, *, enable_thinking, preserve_thinking, tokenize, add_generation_prompt=False, **kwargs
+        ):
+            assert preserve_thinking
+            prefix = "A<think>" if enable_thinking else "A<think></think>"
+            text = "".join(("U" if msg["role"] == "user" else prefix) + msg["content"] + "|" for msg in messages)
+            if add_generation_prompt:
+                text += prefix
+            return list(text.encode()) if tokenize else text
+
+    monkeypatch.setattr(sft_rollout, "TOKENIZER", Tokenizer())
+    monkeypatch.setattr(sft_rollout, "PROCESSOR", object())
+    monkeypatch.setattr(sft_rollout, "MASK_GENERATOR", None)
+    args = Namespace(
+        rollout_global_dataset=True,
+        rollout_batch_size=3,
+        loss_mask_type="qwen3",
+        apply_chat_template_kwargs={
+            "enable_thinking": True,
+            "preserve_thinking": True,
+            "add_generation_prompt": False,
+        },
+    )
+    messages = [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "answer"}]
+    samples = [
+        Sample(prompt=messages, metadata={"chat_template_kwargs": {"enable_thinking": False}}),
+        Sample(prompt=messages, metadata={}),
+        Sample(prompt=messages, metadata={"chat_template_kwargs": {"enable_thinking": False}}),
+    ]
+    outputs = sft_rollout.generate_rollout(args, 0, _FakeDataBuffer(samples))
+    for (out,), prefix in zip(outputs, ["A<think></think>", "A<think>", "A<think></think>"], strict=True):
+        assert bytes(out.tokens).decode() == f"UQ|{prefix}answer|"
+        assert out.response_length == len("answer|")
+        assert out.loss_mask == [1] * len("answer|")
